@@ -1,0 +1,7 @@
+boto3
+numpy
+opencv-python-headless
+psycopg2-binary
+insightface
+onnxruntime
+python-dotenv

@@ -1,0 +1,13 @@
+name: face-worker
+channels:
+  - conda-forge
+dependencies:
+  - python=3.10
+  - numpy
+  - opencv
+  - pip
+  - pip:
+      - boto3
+      - psycopg2-binary
+      - insightface
+      - python-dotenv
