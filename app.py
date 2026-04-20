@@ -1,124 +1,137 @@
-import json
 import os
-import boto3
-import psycopg2
-import numpy as np
+import json
 import cv2
-import zipfile
+import boto3
+import psycopg
+import numpy as np
+import tempfile
 from urllib.parse import unquote_plus
 from insightface.app import FaceAnalysis
 
-# ---------------- CONFIG ---------------- #
+from pgvector.psycopg import register_vector
 
-S3_BUCKET = os.getenv("S3_BUCKET")
-AWS_REGION = os.getenv("AWS_REGION")
+# =========================
+# ENV VARIABLES
+# =========================
+PG_HOST = os.getenv("PG_HOST")
+PG_DB = os.getenv("PG_DB")
+PG_USER = os.getenv("PG_USER")
+PG_PASSWORD = os.getenv("PG_PASSWORD")
 
-MODEL_BUCKET = os.getenv("MODEL_BUCKET")
-MODEL_KEY = os.getenv("MODEL_KEY", "models/buffalo_l.zip")
+MODEL_S3_BUCKET = os.getenv("MODEL_S3_BUCKET")
+MODEL_S3_PREFIX = os.getenv("MODEL_S3_PREFIX")  # e.g. insightface-models/models/buffalo_l/
 
-SIMILARITY_THRESHOLD = 0.4
-TOP_K = 20
+S3_BUCKET_PHOTO_SEARCH = os.getenv("S3_BUCKET_PHOTO_SEARCH")
 
-MODEL_DIR = "/tmp/models"
-MODEL_PATH = "/tmp/models/buffalo_l"
+TOP_K = int(os.getenv("TOP_K", "1000"))
+SIMILARITY_THRESHOLD = float(os.getenv("SIMILARITY_THRESHOLD", "0.40"))
+
+# =========================
+# CONSTANTS
+# =========================
+MODEL_BASE_PATH = "/tmp/insightface"
+MODEL_NAME = "buffalo_l"
 
 s3 = boto3.client("s3")
+face_app = None
 
-face_app = None  # lazy load
+# =========================
+# RESPONSE HELPERS
+# =========================
+def response(status, body):
+    return {
+        "statusCode": status,
+        "body": json.dumps(body)
+    }
 
-DB_CONFIG = {
-    "host": os.getenv("DB_HOST"),
-    "database": os.getenv("DB_NAME"),
-    "user": os.getenv("DB_USER"),
-    "password": os.getenv("DB_PASSWORD"),
-    "port": os.getenv("DB_PORT"),
-}
+def get_connection():
+    return psycopg.connect(
+        host=PG_HOST,
+        dbname=PG_DB,
+        user=PG_USER,
+        password=PG_PASSWORD,
+        sslmode="require"
+    )
 
-# ---------------- MODEL LOADING ---------------- #
+# =========================
+# DOWNLOAD IMAGE
+# =========================
+def download_s3_image(bucket, key):
+    tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".jpg")
+    s3.download_fileobj(bucket, key, tmp)
+    tmp.close()
+    return tmp.name
 
-def download_model_from_s3():
+# =========================
+# DOWNLOAD MODEL FROM S3
+# =========================
+def download_model_if_needed():
 
-    if os.path.exists(MODEL_DIR) and len(os.listdir(MODEL_DIR)) > 0:
-        print("✔ Model already exists in /tmp")
+    model_root = os.path.join(MODEL_BASE_PATH, "models", MODEL_NAME)
+
+    if os.path.exists(model_root) and len(os.listdir(model_root)) > 0:
+        print("✔ Model already exists locally")
         return
 
     print("⬇ Downloading model from S3...")
 
     paginator = s3.get_paginator("list_objects_v2")
 
-    for page in paginator.paginate(Bucket=MODEL_BUCKET, Prefix=MODEL_PREFIX):
+    for page in paginator.paginate(Bucket=MODEL_S3_BUCKET, Prefix=MODEL_S3_PREFIX):
         for obj in page.get("Contents", []):
 
             key = obj["Key"]
 
             # skip junk files
-            if "._" in key:
-                continue
-            if key.endswith("/"):
+            if "._" in key or key.endswith("/"):
                 continue
 
-            relative_path = key.replace(MODEL_PREFIX, "").lstrip("/")
-            local_path = os.path.join(MODEL_DIR, relative_path)
+            relative_path = key.replace(MODEL_S3_PREFIX, "").lstrip("/")
+            local_path = os.path.join(MODEL_BASE_PATH, "models", relative_path)
 
             os.makedirs(os.path.dirname(local_path), exist_ok=True)
 
             print(f"Downloading {key}")
-            s3.download_file(MODEL_BUCKET, key, local_path)
+            s3.download_file(MODEL_S3_BUCKET, key, local_path)
 
-    print("✔ S3 model ready")
+    print("✔ Model downloaded")
 
-
+# =========================
+# LOAD MODEL (LAZY)
+# =========================
 def get_model():
     global face_app
 
     if face_app:
         return face_app
 
-    download_and_extract_model()
+    download_model_if_needed()
 
     print("🚀 Loading InsightFace model...")
 
     face_app = FaceAnalysis(
-        name="buffalo_l",
-        root=MODEL_DIR,
+        name=MODEL_NAME,
+        root=os.path.join(MODEL_BASE_PATH, "models"),
         providers=["CPUExecutionProvider"],
         det_size=(640, 640)
     )
 
     face_app.prepare(ctx_id=-1, det_thresh=0.6)
 
-    print("✔ Model loaded")
+    print("✔ Model ready")
 
     return face_app
 
-# ---------------- HELPERS ---------------- #
+# =========================
+# NORMALIZE EMBEDDING
+# =========================
+def normalize(emb):
+    norm = np.linalg.norm(emb)
+    return emb if norm == 0 else emb / norm
 
-def get_connection():
-    return psycopg2.connect(**DB_CONFIG, sslmode="require")
-
-
-def download_image(key):
-    obj = s3.get_object(Bucket=S3_BUCKET, Key=key)
-    img = obj["Body"].read()
-    np_arr = np.frombuffer(img, np.uint8)
-    return cv2.imdecode(np_arr, cv2.IMREAD_COLOR)
-
-
-def build_url(key):
-    return f"https://{S3_BUCKET}.s3.{AWS_REGION}.amazonaws.com/{key}"
-
-
-def response(status, body):
-    return {
-        "statusCode": status,
-        "headers": {
-            "Content-Type": "application/json"
-        },
-        "body": json.dumps(body)
-    }
-
-# ---------------- LAMBDA HANDLER ---------------- #
-
+# =========================
+# LAMBDA HANDLER
+# =========================
 def lambda_handler(event, context):
 
     try:
@@ -131,7 +144,11 @@ def lambda_handler(event, context):
             return response(400, {"error": "missing params"})
 
         # ---------------- IMAGE ---------------- #
-        image = download_image(s3_key)
+        image_path = download_s3_image(S3_BUCKET_PHOTO_SEARCH, s3_key)
+        image = cv2.imread(image_path)
+
+        if image is None:
+            return response(400, {"error": "invalid image"})
 
         # ---------------- MODEL ---------------- #
         model = get_model()
@@ -145,11 +162,13 @@ def lambda_handler(event, context):
 
         results = []
 
+        # register pgvector
+        register_vector(conn)
+
         # ---------------- SEARCH ---------------- #
         for i, face in enumerate(faces):
 
-            emb = face.embedding
-            emb = emb / np.linalg.norm(emb)
+            emb = normalize(face.embedding)
             vec = emb.tolist()
 
             query = """
@@ -172,8 +191,7 @@ def lambda_handler(event, context):
                     "query_face_index": i,
                     "s3_key": s3k,
                     "face_index": fidx,
-                    "similarity": float(sim),
-                    "url": build_url(s3k)
+                    "similarity": float(sim)
                 })
 
         cur.close()
