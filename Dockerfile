@@ -1,6 +1,6 @@
 FROM python:3.10-slim
 
-# System dependencies for OpenCV / InsightFace
+# System deps
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libgl1 \
     libglib2.0-0 \
@@ -10,16 +10,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 
-# Install Lambda Runtime Interface Client
-RUN pip install awslambdaric
-
-# Install Python dependencies
+# Install dependencies
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Copy application code
-COPY app.py .
+# Copy code
+COPY . .
 
-# Lambda entrypoint
-ENTRYPOINT ["python", "-m", "awslambdaric"]
-CMD ["app.lambda_handler"]
+
+# Expose port
+EXPOSE 10000
+
+# Start server
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "10000"]

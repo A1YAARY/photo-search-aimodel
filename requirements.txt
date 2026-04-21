@@ -6,3 +6,6 @@ psycopg[binary]
 pgvector
 onnxruntime
 Pillow
+fastapi
+uvicorn
+
