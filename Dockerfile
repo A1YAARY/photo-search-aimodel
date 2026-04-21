@@ -1,22 +1,25 @@
-FROM public.ecr.aws/lambda/python:3.10
+FROM python:3.10-slim
 
-# Install system dependencies required by OpenCV + insightface
-RUN yum install -y \
-    libglvnd-glx \
+# System dependencies for OpenCV / InsightFace
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libgl1 \
     libglib2.0-0 \
-    libsm6 \
-    libxext6 \
-    libxrender1 \
-    && yum clean all
+    build-essential \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
 
-# Copy requirements
+WORKDIR /app
+
+# Install Lambda Runtime Interface Client
+RUN pip install awslambdaric
+
+# Install Python dependencies
 COPY requirements.txt .
-
-# Install python dependencies
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Copy function code
-COPY app.py ${LAMBDA_TASK_ROOT}
+# Copy application code
+COPY app.py .
 
-# Set handler
+# Lambda entrypoint
+ENTRYPOINT ["python", "-m", "awslambdaric"]
 CMD ["app.lambda_handler"]

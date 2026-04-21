@@ -3,7 +3,8 @@ from dotenv import load_dotenv
 load_dotenv()
 
 
-from lambda_function import lambda_handler 
+from app import lambda_handler
+
 
 def test_lambda():
     
