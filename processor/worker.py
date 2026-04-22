@@ -19,15 +19,18 @@ S3_BUCKET = os.getenv("S3_BUCKET")
 SQS_QUEUE_URL = os.getenv("SQS_QUEUE_URL")
 AWS_REGION = os.getenv("AWS_REGION")
 
+
+
+
 DB_CONFIG = {
-    "host": os.getenv("DB_HOST"),
-    "database": os.getenv("DB_NAME"),
-    "user": os.getenv("DB_USER"),
-    "password": os.getenv("DB_PASSWORD"),
+    "host": os.getenv("PG_HOST"),
+    "database": os.getenv("PG_DB"),
+    "user": os.getenv("PG_USER"),
+    "password": os.getenv("PG_PASSWORD"),
     "port": os.getenv("DB_PORT"),
     
 }
-
+print(DB_CONFIG)
 sqs = boto3.client(
     "sqs",
     region_name=AWS_REGION,
