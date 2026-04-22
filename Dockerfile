@@ -1,25 +1,23 @@
-FROM python:3.10-slim
+FROM public.ecr.aws/lambda/python:3.10
 
-# System deps
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    libgl1 \
-    libglib2.0-0 \
-    build-essential \
-    curl \
-    && rm -rf /var/lib/apt/lists/*
+# System + build dependencies
+RUN yum install -y \
+    gcc \
+    gcc-c++ \
+    make \
+    python3-devel \
+    mesa-libGL \
+    glib2 \
+    && yum clean all
 
-WORKDIR /app
-
-# Install dependencies
+# Install Python deps
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --upgrade pip
+RUN pip install --no-cache-dir --prefer-binary -r requirements.txt
 
 # Copy code
-COPY . .
+COPY app.py .
+COPY models/insightface /tmp/insightface/models
 
-
-# Expose port
-EXPOSE 10000
-
-# Start server
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "10000"]
+# Lambda handler
+CMD ["app.lambda_handler"]
